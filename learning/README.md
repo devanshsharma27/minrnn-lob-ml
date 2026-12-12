@@ -54,7 +54,12 @@ For screening, use H10, seed 0 and validation day 7. Advance candidates based on
 
 ## External SSL4 data
 
-Supply `--external path/to/manifest.json`. Each segment file must contain one stock-day in `[rows, 10, 4]` format with ask price, ask volume, bid price and bid volume. Use no held-out observations. The manifest should record the data source, period, licence and reason it is independent of FI-2010.
+The pinned public LOBSTER AAPL 2012-06-21 academic sample provides one independent market day. Stage it with
+`python -m learning.lobster_sample --out data/lobster-ssl4` and pass its manifest using
+`--external data/lobster-ssl4/manifest.json`. The converter checks event/snapshot counts and ordering,
+splits at invalid or halt rows, and harmonises LOBSTER fixed-point prices and share counts to F3 inputs.
+
+For another verified independent dataset, supply `--external path/to/manifest.json`. Each segment file must contain one stock-day in `[rows, 10, 4]` format with ask price, ask volume, bid price and bid volume. Use no held-out observations. The manifest should record the data source, period, licence and reason it is independent of FI-2010.
 
 ```json
 {
