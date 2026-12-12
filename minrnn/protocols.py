@@ -92,13 +92,16 @@ def _load(data_dir, name):
 def load_fi2010_protocol(data_dir, horizon=10, T=100, protocol="historical", purge="conservative",
                          stock_breaks="heuristic", day_segments=None, levels=10, feature_set="raw",
                          return_tables=False, label_alignment="shipped", forward_threshold="match_shipped",
-                         train_last_day=6, val_day=7):
+                         train_last_day=6, val_day=7, *, support_horizon=None, return_targets=False,
+                         exact_test_only=False, include_test=True):
     """forward_threshold (label_alignment='forward'): 'match_shipped' = training quantile of |l_t| that gives the
     same training stationary share as the shipped labels at this horizon; or a float threshold."""
     if horizon not in HORIZONS:
         raise ValueError(f"horizon must be one of {list(HORIZONS)}")
     if label_alignment not in LABEL_ALIGNMENTS:
         raise ValueError(f"label_alignment must be one of {LABEL_ALIGNMENTS}")
+    if support_horizon is not None and (support_horizon not in HORIZONS or support_horizon < horizon):
+        raise ValueError("Support horizon must be a supported horizon at least as long as the target")
     if protocol == "historical":
         if label_alignment != "shipped":
             raise ValueError("historical protocol is kept exactly as run: label_alignment='shipped' only")
@@ -118,13 +121,15 @@ def load_fi2010_protocol(data_dir, horizon=10, T=100, protocol="historical", pur
         raise ValueError("rolling folds: need 1 <= train_last_day < val_day <= 7 (days 8-10 are test)")
 
     r = 40 + HORIZONS[horizon]
-    P = purge_rows(horizon, purge, label_alignment)
+    P = purge_rows(support_horizon or horizon, purge, label_alignment)
     sh = REALIGN_SHIFT[horizon] if label_alignment == "realigned" else 0
     kf = LABEL_ROW_K[horizon] if label_alignment == "forward" else 0
     parts = {"train": [], "val": [], "test": []}
     if protocol == "days7_8_9-10":
         assign = {TRAIN_FILE: "train", TEST_FILES[0]: "val", TEST_FILES[1]: "test", TEST_FILES[2]: "test"}
         for f in [TRAIN_FILE] + TEST_FILES:
+            if not include_test and assign[f] == "test":
+                continue
             a = _load(data_dir, f)
             br = candidate_stock_breaks(a) if stock_breaks == "heuristic" else []
             parts[assign[f]].append((f, a, br, None))
@@ -132,28 +137,32 @@ def load_fi2010_protocol(data_dir, horizon=10, T=100, protocol="historical", pur
         cache, covered = {}, set()
         for sg in sorted(day_segments, key=lambda g: (int(g["day"]), g["file"], g["start"])):
             f = sg["file"]
-            cache.setdefault(f, _load(data_dir, f))
-            covered.add(f)
             d = int(sg["day"])
             part = ("train" if d <= train_last_day else "val" if d == val_day
                     else "test" if d >= 8 else None)      # days between train_last_day and val_day: unused
-            if part is None:
+            if part is None or (part == "test" and (not include_test or
+                    (exact_test_only and not sg.get("exact_stock", False)))):
                 continue
+            if f not in cache:
+                cache[f] = _load(data_dir, f)
+            covered.add(f)
             sub = cache[f][:, sg["start"]:sg["end"]]
             exact = bool(sg.get("exact_stock", False))
             br = [] if exact or stock_breaks != "heuristic" else candidate_stock_breaks(sub)
             label = f"{f}[{sg['start']}:{sg['end']}] day {d}" + (f" stock {sg['stock']}" if "stock" in sg else "")
             parts[part].append((label, sub, br, d))
         for f in TEST_FILES:
-            if f in covered:
+            if not include_test or exact_test_only or f in covered:
                 continue
             a = _load(data_dir, f)
             br = candidate_stock_breaks(a) if stock_breaks == "heuristic" else []
             parts["test"].append((f, a, br, None))
 
-    built, tables = {}, {}
+    built, tables, targets = {}, {}, {}
     for name, items in parts.items():
-        X, Y, E, RET, rows, off = [], [], [], [], [], 0
+        if not items:
+            continue
+        X, Y, E, RET, mids, spreads, rows, off = [], [], [], [], [], [], [], 0
         for src, a, br, _d in items:
             raw = np.asarray(a[:40]).T.astype(np.float64).reshape(-1, 10, 4)
             n = raw.shape[0]
@@ -168,6 +177,9 @@ def load_fi2010_protocol(data_dir, horizon=10, T=100, protocol="historical", pur
                         t = np.arange(len(m) - kf)
                         ret[c0 + t] = (cs[t + kf + 1] - cs[t + 1]) / kf / m[t] - 1.0
                 RET.append(ret)
+                if return_targets:
+                    mids.append(mid)
+                    spreads.append((raw[:, 0, 0] - raw[:, 0, 2]) / mid)
             y = np.asarray(a[r]).astype(np.int64) - 1
             if sh:                     # label for a window ending at t comes from row t + sh (same segment)
                 y2 = np.full(n, -1, np.int64)
@@ -183,6 +195,9 @@ def load_fi2010_protocol(data_dir, horizon=10, T=100, protocol="historical", pur
         built[name] = (np.concatenate(X), np.concatenate(Y), np.concatenate(E))
         if kf:
             built[name] = built[name] + (np.concatenate(RET),)
+            if return_targets:
+                targets[name] = {"returns": built[name][-1], "spread": np.concatenate(spreads),
+                                 "mid": np.concatenate(mids)}
         tables[name] = rows
 
     theta = None
@@ -211,7 +226,10 @@ def load_fi2010_protocol(data_dir, horizon=10, T=100, protocol="historical", pur
     mu, sd = fit_norm(Xa[covered])
     splits = {}
     for name, (X, y, e) in built.items():
-        splits[name] = IndexedSplit(_t(apply_norm(X, mu, sd)), _t(y), T, e)
+        split = IndexedSplit(_t(apply_norm(X, mu, sd)), _t(y), T, e)
+        if name in targets:
+            split.targets = targets[name]
+        splits[name] = split
     info = {"mu": mu, "sd": sd, "levels": levels, "feature_set": feature_set,
             "n_features": Xa.shape[1], "label_thr": 0.002, "source": "fi2010",
             "protocol": protocol, "purge_mode": purge, "purge_rows": P,
@@ -220,7 +238,7 @@ def load_fi2010_protocol(data_dir, horizon=10, T=100, protocol="historical", pur
             "train_days": [1, train_last_day] if protocol == "days6_7_8-10" else None,
             "val_day": val_day if protocol == "days6_7_8-10" else None,
             "segments": tables}
-    out = (splits["train"], splits["val"], splits["test"], info)
+    out = (splits["train"], splits["val"], splits.get("test"), info)
     return out if not return_tables else (*out, tables)
 
 

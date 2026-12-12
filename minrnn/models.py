@@ -97,11 +97,14 @@ class LOBModel(nn.Module):
         self.norm = nn.LayerNorm(d_model)
         self.head = nn.Linear(d_model, n_classes)
 
-    def forward(self, x):                               # x: (B, T, 40)
+    def encode_sequence(self, x):
         x = self.embed(x)
-        for b in self.blocks:
-            x = b(x)
-        return self.head(self.norm(x[:, -1]))
+        for block in self.blocks:
+            x = block(x)
+        return x
+
+    def forward(self, x):
+        return self.head(self.norm(self.encode_sequence(x)[:, -1]))
 
 
 class DeepLOB(nn.Module):

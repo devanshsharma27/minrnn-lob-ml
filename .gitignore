@@ -17,3 +17,6 @@ recordings/
 live_preds/
 *.token
 .env
+
+# Learning workstream generated artifacts
+research-results/
