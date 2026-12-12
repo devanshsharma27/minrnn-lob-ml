@@ -64,13 +64,67 @@ def control_for(task):
     return "HD0"
 
 
+def plot_other_suites(root, records):
+    colors = ("#31678e", "#2b8069", "#966734", "#605096")
+    selected = {}
+    for record in records:
+        cfg = record["config"]
+        if cfg["seed"] == 0 and cfg["val_day"] == 7:
+            selected.setdefault(cfg["smoke"], {}).setdefault(cfg["experiment"], {}).update(
+                record["validation"])
+    for smoke, methods in selected.items():
+        phase = "smoke" if smoke else "full"
+        label = "smoke subset" if smoke else "full validation"
+        if "MH0" in methods and any(t in methods for t in ("MH1", "MH2", "MH3")):
+            fig, ax = plt.subplots(figsize=(8, 4), layout="constrained")
+            for color, tag in zip(colors, ("MH0", "MH1", "MH2", "MH3")):
+                values = methods.get(tag, {})
+                if values:
+                    horizons = sorted(values, key=int)
+                    ax.plot(horizons, [values[h]["classification"]["cross_fitted_offsets"]["mcc"]
+                                       for h in horizons], marker="o", color=color, label=tag)
+            ax.set(xlabel="Horizon", ylabel="Cross-fitted decision MCC",
+                   title=f"R5 · matched common support · {label}")
+            ax.axhline(0, color="gray", linewidth=.7)
+            ax.legend()
+            fig.savefig(root / f"r5_{phase}_comparison.png", dpi=175)
+            plt.close(fig)
+        if "REG2" in methods:
+            fig, ax = plt.subplots(figsize=(8, 4), layout="constrained")
+            values = methods["REG2"]
+            horizons = sorted(values, key=int)
+            ax.plot(horizons, [values[h]["quantile"]["central_80_coverage"] for h in horizons],
+                    marker="o", color=colors[0], label="Interval coverage")
+            ax.plot(horizons, [values[h]["quantile"]["crossing_rate"] for h in horizons],
+                    marker="s", color=colors[2], label="Quantile crossing")
+            ax.axhline(.8, color="gray", linestyle="--", label="Nominal 80%")
+            ax.set(xlabel="Horizon", ylabel="Fraction of validation endpoints", ylim=(0, 1),
+                   title=f"R7 · quantile outcomes · {label}")
+            ax.legend()
+            fig.savefig(root / f"r7_{phase}_quantiles.png", dpi=175)
+            plt.close(fig)
+        if "SSL0" in methods and any(t in methods for t in ("SSL1", "SSL2", "SSL3", "SSL4")):
+            tags = sorted(t for t in methods if t.startswith("SSL") and "10" in methods[t])
+            values = [methods[tag]["10"]["classification"] for tag in tags]
+            if values:
+                fig, axs = plt.subplots(1, 2, figsize=(8, 3.5), layout="constrained")
+                axs[0].bar(tags, [v["calibration_raw"]["nll"] for v in values], color=colors[0])
+                axs[0].set_ylabel("NLL")
+                axs[1].bar(tags, [v["cross_fitted_offsets"]["mcc"] for v in values], color=colors[1])
+                axs[1].set_ylabel("Cross-fitted decision MCC")
+                fig.suptitle(f"R11 · H10 · {label}")
+                fig.savefig(root / f"r11_{phase}_pretraining.png", dpi=175)
+                plt.close(fig)
+
+
 def analyze(root):
     summarize(root)
-    controls, challengers, graph = {}, [], {}
+    controls, challengers, graph, records = {}, [], {}, []
     for path in sorted(root.glob("*/*/*/*/result.json")):
         record = json.loads(path.read_text())
         if record["status"] != "complete":
             continue
+        records.append(record)
         cfg = record["config"]
         task = cfg["experiment"]
         for h, result in record["validation"].items():
@@ -130,6 +184,7 @@ def analyze(root):
         fig.suptitle("R4 validation · day 7 · H10 · seed 0")
         fig.savefig(root / "r4_validation.png", dpi=175)
         plt.close(fig)
+    plot_other_suites(root, records)
 
 
 if __name__ == "__main__":
