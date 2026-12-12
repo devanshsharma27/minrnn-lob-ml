@@ -185,11 +185,17 @@ def pretrain(encoder, task, split, args, folder, config):
     return history
 
 
+def entropy_weights(labels):
+    prior = F.one_hot(labels, 3).float().mean(0)
+    entropy = (-(prior * prior.clamp_min(1e-12).log()).sum(-1)).clamp_min(.01)
+    weights = entropy.reciprocal()
+    return weights / weights.mean()
+
+
 def objective(model, task, train, scale, args):
     if isinstance(model, Hierarchy):
         return lambda x, i: model.loss(model(x), train.y[i, 0].to(args.device))
-    prior = F.one_hot(train.y[train.index], 3).float().mean(0)
-    entropy = -(prior * prior.clamp_min(1e-12).log()).sum(-1).clamp_min(.01).to(args.device)
+    horizon_weights = entropy_weights(train.y[train.index]).to(args.device) if task == "MH2" else None
 
     def terms(x, i):
         output = model(x)
@@ -197,7 +203,7 @@ def objective(model, task, train, scale, args):
         if "logits" in output:
             y = train.y[i].to(args.device)
             losses = -output["logits"].log_softmax(-1).gather(-1, y.unsqueeze(-1)).squeeze(-1)
-            ce = (losses / entropy if task == "MH2" else losses).mean()
+            ce = (losses * horizon_weights if horizon_weights is not None else losses).mean()
         if "return" in output:
             ret = F.smooth_l1_loss(output["return"], train.returns[i].to(args.device) / scale)
         return output, ce, ret

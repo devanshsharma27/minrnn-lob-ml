@@ -8,6 +8,7 @@ import torch
 from learning.data import prepare
 from learning.evaluate import fit_offsets, offset_predict
 from learning.models import HORIZONS, Forecast, Hierarchy, pinball
+from learning.train import entropy_weights
 from minrnn.protocols import load_day_segments
 
 
@@ -32,6 +33,13 @@ class LearningWorkstreamTests(unittest.TestCase):
             self.assertTrue(torch.isfinite(model.loss(raw, torch.tensor([0, 1, 2]))))
         q = torch.tensor([[[0., 0., 0.]]])
         torch.testing.assert_close(pinball(q, torch.ones(1, 1)), torch.tensor(.5))
+
+    def test_inverse_entropy_weights_are_positive_and_normalized(self):
+        labels = torch.tensor([[1, 0], [1, 1], [1, 2], [0, 1]])
+        weights = entropy_weights(labels)
+        self.assertGreater(weights[0], weights[1])
+        self.assertTrue((weights > 0).all())
+        torch.testing.assert_close(weights.mean(), torch.ones(()))
 
     def test_cross_fitted_search_uses_correct_ties(self):
         lp = np.array([[0., 0., 0.], [-1., 0., 0.], [-1., -1., 0.]])

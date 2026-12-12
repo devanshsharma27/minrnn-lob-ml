@@ -28,7 +28,7 @@ Each experiment writes its own best checkpoint, epoch-level resume checkpoint, v
 | HD6 | Gradient-boosted movement on endpoint activity channels, with direction from a full-F3 minGRU. Includes tree nodes and upper-bound comparisons in the cost record. | Count the tree and minGRU together at deployment. |
 | MH0 | Four independent minGRUs, each using the joint suite's identical H100-support endpoints. | Baseline per horizon and sum the four inference graphs for total cost. |
 | MH1 | Shared minGRU, four classification heads, equal CE weights. | Compare each head with MH0 on every matched fold. |
-| MH2 | Normalise each CE by that head's training-prior entropy. | Inspect negative transfer and per-head calibration. |
+| MH2 | Weight CE by inverse training-prior entropy. Rescale weights to mean one. | Inspect negative transfer and per-head calibration. |
 | MH3 | Equal CE plus prediction of H10 absolute return and the next spread, OFI and volatility features. Weight the mean auxiliary Huber by 0.25. | Evaluate the four deployed categorical heads. Strip training heads. |
 | REG0 | Huber on forward return in basis points. Scale by the training-only 75th percentile of genuine absolute moves. Use a 0.01 bp floor. | Compare MAE, RMSE, rank correlation, sign accuracy and a half-spread entry proxy with zero/Ridge controls. |
 | REG1 | CE plus Huber. Try 0.25×, 1× and 4× the training-batch encoder gradient matching ratio. | Compare categorical performance with matched HD0 and auxiliary forecasts with regression controls. Strip the regression head for classification-only deployment. |
